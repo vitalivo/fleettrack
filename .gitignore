@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+*.swp
+
+# Node.js
+node_modules/
+dist/
+build/
+
+# Docker
+.dockerignore
+
+# IDE
+.idea/
+.vscode/
+*.log
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Django
+local_settings.py
+db.sqlite3
+
+# Sensitive
+secrets.json

@@ -1,0 +1,140 @@
+services:
+  # === База данных ===
+  postgres:
+    image: postgres:16
+    container_name: fleettrack-postgres
+    environment:
+      POSTGRES_DB: fleettrack
+      POSTGRES_USER: fleetuser
+      POSTGRES_PASSWORD: fleetpass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fleetuser -d fleettrack"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # === Кэш и брокер для Celery ===
+  redis:
+    image: redis:7-alpine
+    container_name: fleettrack-redis
+    command: --appendonly yes  # Для persistence
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  # === Kafka для event-driven архитектуры ===
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: echo stat | nc localhost 2181 || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: fleettrack-kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 30s
+      timeout: 20s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+
+  # === Django Backend (WSGI) ===
+  django-web:
+    build: ./backend-django
+    container_name: fleettrack-django
+    command: sh -c "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"
+    volumes:
+      - ./backend-django:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DB_HOST=postgres
+      - DB_NAME=fleettrack
+      - DB_USER=fleetuser
+      - DB_PASSWORD=fleetpass
+      - JWT_SECRET_KEY=insecure-dev-key-change-in-prod
+      - DEBUG=True
+    env_file:
+      - ./backend-django/.env
+    restart: unless-stopped
+
+  # === FastAPI Service (ASGI) ===
+  fastapi-tracking:
+    build: ./backend-fastapi
+    container_name: fleettrack-fastapi
+    command: uvicorn main:app --host 0.0.0.0 --port 8001 --reload
+    volumes:
+      - ./backend-fastapi:/app
+    ports:
+      - "8001:8001"
+    depends_on:
+      - kafka
+      - postgres
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - POSTGRES_URL=postgresql+asyncpg://fleetuser:fleetpass@postgres:5432/fleettrack
+    restart: unless-stopped
+
+  # === React Frontend (nginx + static) ===
+  react-frontend:
+    build: ./frontend-react/fleettrack-frontend
+    container_name: fleettrack-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - django-web
+    # Проксирование /api к Django
+    # См. nginx.conf — настроен reverse proxy
+    restart: unless-stopped
+
+  akhq:
+    image: tchiotludo/akhq:latest
+    container_name: fleettrack-akhq
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./akhq.yml:/app/application.yml
+    depends_on:
+      - kafka
+    restart: unless-stopped 
+
+volumes:
+  postgres_data:
+  redis_data:

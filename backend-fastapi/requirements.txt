@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+pydantic
+sqlalchemy
+alembic
+asyncpg
+confluent-kafka
+httpx
+python-jose[cryptography]
+passlib[bcrypt]

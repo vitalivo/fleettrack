@@ -1,0 +1,10 @@
+# akhq.yml
+akhq:
+  connections:
+    docker-kafka:
+      properties:
+        bootstrap.servers: "kafka:9092"
+      # Если нужно, добавьте аутентификацию
+      # security.protocol: SASL_PLAINTEXT
+      # sasl.mechanism: PLAIN
+      # sasl.jaas.config: org.apache.kafka.common.security.plain.PlainLoginModule required username="user" password="pass";
